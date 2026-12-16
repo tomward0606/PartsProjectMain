@@ -3,6 +3,9 @@
 Run from the repository root:
     pip install -r requirements-dev.txt
     python -m pytest tests
+
+To run against PostgreSQL instead, point TEST_DATABASE_URL at an empty
+database you can wipe (never the live one): its tables are dropped.
 """
 import os
 import sys
@@ -14,7 +17,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _DB_FILE = os.path.join(tempfile.mkdtemp(prefix="portal-tests-"), "test.db")
 
 # Must be set before the app module is imported.
-os.environ["DATABASE_URL"] = f"sqlite:///{_DB_FILE}"
+os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{_DB_FILE}"
 os.environ.setdefault("SECRET_KEY", "test-secret")
 os.environ.pop("MAIL_PASSWORD", None)
 os.environ.pop("STOCKTAKE_LEADER_PASSWORD", None)
