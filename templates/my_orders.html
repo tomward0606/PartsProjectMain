@@ -15,24 +15,31 @@
     .card-header.hdr-gray  { background:#374151; color:#fff; }
   </style>
 </head>
-<body class="p-4 bg-light">
-  <div class="container bg-white p-4 shadow rounded">
-    <div class="d-flex justify-content-between align-items-center mb-3">
+<body class="bg-light my-orders-page">
+  <div class="container panel-card my-4">
+    <div class="d-flex justify-content-between align-items-center gap-2 mb-3">
       <h2 class="mb-0">My Orders</h2>
       <a href="{{ url_for('landing') }}" class="btn btn-outline-secondary">Home</a>
     </div>
+
+    {% include "_flashes.html" %}
 
     <!-- Email entry -->
     <form class="row gy-2 gx-2 align-items-end mb-4" method="get" action="{{ url_for('my_orders') }}">
       <div class="col-md-6">
         <label for="email" class="form-label">Your email</label>
-        <input type="email" class="form-control" id="email" name="email"
-               placeholder="engineer@servitech.co.uk" value="{{ email or '' }}" required>
+        <input type="text" inputmode="email" autocomplete="email" autocapitalize="none" spellcheck="false"
+               class="form-control" id="email" name="email"
+               placeholder="engineer@servitech.co.uk" value="{{ email or typed or '' }}" required>
       </div>
       <div class="col-md-3">
         <button class="btn btn-primary w-100" type="submit">View</button>
       </div>
     </form>
+
+    {% if email %}
+      <p class="text-muted small mb-3">Showing orders for <strong>{{ email }}</strong>.</p>
+    {% endif %}
 
     {% if email %}
       <!-- 1) Active Orders (not back order, not fully sent) -->
@@ -192,6 +199,9 @@
         <div class="card-header hdr-gray"><strong>Past Orders</strong></div>
         <div class="card-body">
           {% if older_dispatches %}
+            {% if older_dispatches|length >= older_limit %}
+              <p class="text-muted small">Showing the latest {{ older_limit }} dispatched lines.</p>
+            {% endif %}
             <div class="table-responsive">
               <table class="table table-sm table-bordered">
                 <thead class="table-light">

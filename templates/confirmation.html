@@ -1,14 +1,42 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Submitted</title>
+  <title>Request Submitted</title>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
-<body class="p-3">
-  <h3>Basket Submitted</h3>
-  <p>Your request has been sent. You’ll receive a copy via email.</p>
-  <a href="{{ url_for('landing') }}" class="btn btn-primary">Start New Request</a>
+<body class="centered-page">
+  <main class="container py-5">
+    <div class="panel-card text-center mx-auto" style="max-width: 560px;">
+      <div class="success-mark" aria-hidden="true">&#10003;</div>
+      <h3 class="mb-2">Request Submitted</h3>
+
+      {% if line_count %}
+        <p class="mb-2">
+          Your {{ 'reagent' if kind == 'reagents' else 'parts' }} request
+          ({{ line_count }} {{ 'item' if line_count == 1 else 'items' }}) has been submitted to the stock system.
+        </p>
+      {% else %}
+        <p class="mb-2">Your request has been submitted to the stock system.</p>
+      {% endif %}
+
+      {% if email_sent and engineer_email %}
+        <p class="text-muted mb-4">A copy has been emailed to <strong>{{ engineer_email }}</strong>.</p>
+      {% elif engineer_email %}
+        <p class="text-muted mb-4">The stores team can see it now. No email copy was sent this time.</p>
+      {% else %}
+        <div class="mb-4"></div>
+      {% endif %}
+
+      <div class="d-grid gap-2 d-sm-flex justify-content-sm-center">
+        <a href="{{ url_for('landing') }}" class="btn btn-primary">Start New Request</a>
+        {% if kind != 'reagents' and engineer_email %}
+          <a href="{{ url_for('my_orders', email=engineer_email) }}" class="btn btn-outline-secondary">View My Orders</a>
+        {% endif %}
+      </div>
+    </div>
+  </main>
 </body>
 </html>

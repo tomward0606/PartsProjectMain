@@ -3,8 +3,11 @@
 # ──────────────────────────────────────────────────────────────────────────────
 
 from datetime import datetime, timedelta
+from functools import wraps
+import hmac
 import os
 import csv
+import re
 from io import StringIO
 
 from flask import (
@@ -119,6 +122,13 @@ class HiddenPart(db.Model):
     __tablename__ = "hidden_part"
     part_number = db.Column(db.String, primary_key=True)
 
+
+class AppSetting(db.Model):
+    """Small key/value store for one-off start-up housekeeping."""
+    __tablename__ = "app_setting"
+    key = db.Column(db.String(64), primary_key=True)
+    value = db.Column(db.String(255), nullable=True)
+
 #-- helper for hiding parts (not currently used)
 
 PART_NUMBER_KEY = "Product Code"  # match your CSV header exactly
@@ -197,7 +207,9 @@ with app.app_context():
 
 
 # ── CSV catalogue load ────────────────────────────────────────────────────────
-PARTS_CSV_PATH = "parts.csv"
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+PARTS_CSV_PATH = os.path.join(BASE_DIR, "parts.csv")
+IMAGES_DIR = os.path.join(BASE_DIR, "static", "images")
 ALLOWED_COLOURS = ["Green", "Yellow", "Red", "Purple"]
 DEFAULT_STOCKTAKE_RUN_NAME = "April 2026 Stocktake"
 
@@ -228,45 +240,93 @@ def part_to_csv_row(part: Dict[str, object]) -> Dict[str, str]:
     }
 
 
+def read_text_file(path: str) -> str:
+    """Read a text file saved by any of our tools.
+
+    The Stock System saves parts.csv as UTF-8. Reading it as cp1252 (as this app used to)
+    garbled characters such as subscripts and degree signs, and crashed the whole app
+    on start-up when a description contained certain characters (for example a closing
+    curly quote pasted from Word or Outlook).
+    """
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return raw.decode("cp1252", errors="replace")
+
+
+def available_images() -> Set[str]:
+    """File names present in static/images (part photos are only shown if the file exists)."""
+    try:
+        return {name for name in os.listdir(IMAGES_DIR) if not name.startswith(".")}
+    except OSError:
+        return set()
+
+
 def load_parts_catalogue() -> List[Dict[str, object]]:
     loaded_parts: List[Dict[str, object]] = []
-    with open(PARTS_CSV_PATH, newline="", encoding="cp1252") as csvfile:
-        reader = csv.DictReader(csvfile)
-        for row in reader:
-            part_number = (row.get("Product Code") or "").strip().replace("\u00a0", "").replace("\r", "").replace("\n", "")
-            if not part_number:
-                continue
+    images = available_images()
+    reader = csv.DictReader(StringIO(read_text_file(PARTS_CSV_PATH), newline=""))
+    for row in reader:
+        part_number = (row.get("Product Code") or "").strip().replace("\u00a0", "").replace("\r", "").replace("\n", "")
+        if not part_number:
+            continue
 
-            clean_filename = (row.get("image") or "").strip() or (part_number.replace("/", "") + ".png")
+        clean_filename = (row.get("image") or "").strip() or (part_number.replace("/", "") + ".png")
 
-            loaded_parts.append({
-                "part_number": part_number,
-                "description": (row.get("Description") or "").strip(),
-                "category": (row.get("Category") or "").strip(),
-                "make": (row.get("Make") or "").strip(),
-                "manufacturer": (row.get("Manufacturer") or "").strip(),
-                "image": clean_filename,
-                "colour": normalize_colour(row.get("Colour", "")),
-                "installs": normalize_installs(row.get("Installs", "")),
-            })
+        loaded_parts.append({
+            "part_number": part_number,
+            "description": (row.get("Description") or "").strip(),
+            "category": (row.get("Category") or "").strip(),
+            "make": (row.get("Make") or "").strip(),
+            "manufacturer": (row.get("Manufacturer") or "").strip(),
+            "image": clean_filename,
+            "has_image": clean_filename in images,
+            "colour": normalize_colour(row.get("Colour", "")),
+            "installs": normalize_installs(row.get("Installs", "")),
+        })
     return loaded_parts
 
 
 def save_parts_catalogue(parts: List[Dict[str, object]]):
     fieldnames = ["Product Code", "Description", "Category", "Make", "Manufacturer", "image", "Colour", "Installs"]
-    with open(PARTS_CSV_PATH, "w", newline="", encoding="cp1252") as csvfile:
+    with open(PARTS_CSV_PATH, "w", newline="", encoding="utf-8") as csvfile:
         writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
         writer.writeheader()
         for part in parts:
             writer.writerow(part_to_csv_row(part))
 
 
+def _parts_file_stamp():
+    try:
+        stat = os.stat(PARTS_CSV_PATH)
+        return (stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        return None
+
+
 parts_db = load_parts_catalogue()
+_parts_db_stamp = _parts_file_stamp()
 
 
 def refresh_parts_catalogue():
-    global parts_db
+    global parts_db, _parts_db_stamp
     parts_db = load_parts_catalogue()
+    _parts_db_stamp = _parts_file_stamp()
+
+
+@app.before_request
+def reload_parts_if_file_changed():
+    """Each gunicorn worker keeps its own copy of parts.csv in memory. After a save on the
+    Add / Edit Parts page only the worker that handled it used to reload, so about half of the
+    page loads kept showing the old details. Reload whenever the file on disk has changed."""
+    stamp = _parts_file_stamp()
+    if stamp is not None and stamp != _parts_db_stamp:
+        try:
+            refresh_parts_catalogue()
+        except Exception as ex:  # keep serving the last good copy
+            logger.warning(f"Could not reload parts.csv: {ex}")
 
 
 def is_reagent(part) -> bool:
@@ -340,8 +400,12 @@ def get_stocktake_rows_with_unfound(stocktake_id: int):
     return rows
 
 def stocktake_leader_password() -> str:
-    # TODO: replace with env var later ------------------------------------------------------STOCKTAKE PASSOWRRD
-    return "123"
+    # Set STOCKTAKE_LEADER_PASSWORD in Render (Dashboard > service > Environment) to change it.
+    return (os.environ.get("STOCKTAKE_LEADER_PASSWORD") or "123").strip()
+
+
+def passwords_match(given: str, expected: str) -> bool:
+    return hmac.compare_digest((given or "").encode("utf-8"), (expected or "").encode("utf-8"))
 
 
 # ── Helpers for "My Orders" ───────────────────────────────────────────────────
@@ -409,44 +473,78 @@ def get_older_dispatches(email: str, older_than_days: int = 7):
 
 # ── Stocktake Helpers ─────────────────────────────────────────────────────────
 
+STOCKTAKE_SEED_KEY = "stocktake_default_run_seeded"
+
+
+def _active_stocktake_run():
+    return StocktakeRun.query.filter_by(is_active=True).order_by(StocktakeRun.id.desc()).first()
+
+
 def get_or_create_active_stocktake_run() -> StocktakeRun:
-    run = StocktakeRun.query.filter_by(is_active=True).order_by(StocktakeRun.id.desc()).first()
+    run = _active_stocktake_run()
     if run:
         return run
-
-    existing_target = (
-        StocktakeRun.query
-        .filter_by(name=DEFAULT_STOCKTAKE_RUN_NAME)
-        .order_by(StocktakeRun.id.desc())
-        .first()
-    )
-    if existing_target:
-        existing_target.is_active = True
-        db.session.commit()
-        return existing_target
-
-    run = StocktakeRun(name=DEFAULT_STOCKTAKE_RUN_NAME, is_active=True)
-    db.session.add(run)
+    migrate_active_stocktake_run_to_april_2026()
+    run = _active_stocktake_run()
+    if run:
+        return run
+    # Already set up but nothing is active: re-open the newest stock take (or start one).
+    run = StocktakeRun.query.order_by(StocktakeRun.id.desc()).first()
+    if run is None:
+        run = StocktakeRun(name=DEFAULT_STOCKTAKE_RUN_NAME, is_active=True)
+        db.session.add(run)
+    else:
+        run.is_active = True
     db.session.commit()
     return run
 
 
-def migrate_active_stocktake_run_to_april_2026():
-    current_active = StocktakeRun.query.filter_by(is_active=True).order_by(StocktakeRun.id.desc()).first()
-    april_run = StocktakeRun.query.filter_by(name=DEFAULT_STOCKTAKE_RUN_NAME).order_by(StocktakeRun.id.desc()).first()
+def mark_default_stocktake_run_seeded() -> None:
+    """Record that DEFAULT_STOCKTAKE_RUN_NAME has been set up (caller commits)."""
+    setting = db.session.get(AppSetting, STOCKTAKE_SEED_KEY)
+    if setting is None:
+        db.session.add(AppSetting(key=STOCKTAKE_SEED_KEY, value=DEFAULT_STOCKTAKE_RUN_NAME))
+    else:
+        setting.value = DEFAULT_STOCKTAKE_RUN_NAME
 
-    if april_run:
-        StocktakeRun.query.update({"is_active": False})
-        april_run.is_active = True
-        db.session.commit()
+
+def migrate_active_stocktake_run_to_april_2026():
+    """Make DEFAULT_STOCKTAKE_RUN_NAME the active stock take, once per name.
+
+    This used to run on every start-up. A run renamed on the leader dashboard was then
+    replaced by a new, empty "April 2026 Stocktake" at the next redeploy, so engineers'
+    counts vanished from view. It now only acts when DEFAULT_STOCKTAKE_RUN_NAME is changed
+    in the code (which is how a new stock take is started).
+    """
+    setting = db.session.get(AppSetting, STOCKTAKE_SEED_KEY)
+    if setting is not None and setting.value == DEFAULT_STOCKTAKE_RUN_NAME:
         return
 
-    if current_active and current_active.name != DEFAULT_STOCKTAKE_RUN_NAME:
-        current_active.is_active = False
+    if setting is None:
+        # Claimed by inserting the row; a second worker doing the same fails on commit.
+        db.session.add(AppSetting(key=STOCKTAKE_SEED_KEY, value=DEFAULT_STOCKTAKE_RUN_NAME))
+    else:
+        claimed = (
+            AppSetting.query
+            .filter_by(key=STOCKTAKE_SEED_KEY, value=setting.value)
+            .update({"value": DEFAULT_STOCKTAKE_RUN_NAME}, synchronize_session=False)
+        )
+        if not claimed:
+            db.session.rollback()
+            return
 
-    new_run = StocktakeRun(name=DEFAULT_STOCKTAKE_RUN_NAME, is_active=True)
-    db.session.add(new_run)
-    db.session.commit()
+    StocktakeRun.query.update({"is_active": False}, synchronize_session=False)
+    db.session.expire_all()
+    target = StocktakeRun.query.filter_by(name=DEFAULT_STOCKTAKE_RUN_NAME).order_by(StocktakeRun.id.desc()).first()
+    if target:
+        target.is_active = True
+    else:
+        db.session.add(StocktakeRun(name=DEFAULT_STOCKTAKE_RUN_NAME, is_active=True))
+
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
 
 
 def stocktake_counts(stocktake_id: int):
@@ -461,6 +559,17 @@ def stocktake_leader_email() -> str:
     # Configure in environment on Render
     return (os.environ.get("STOCKTAKE_LEADER_EMAIL") or "servitech.stock@gmail.com").strip()
 
+SERVITECH_DOMAIN = "servitech.co.uk"
+EMAIL_LOCAL_PART_RE = re.compile(r"^[a-z0-9](?:[a-z0-9._'-]*[a-z0-9])?$")
+
+
+def _valid_servitech_email(candidate: str) -> str:
+    local, _, domain = candidate.partition("@")
+    if domain != SERVITECH_DOMAIN or ".." in local or not EMAIL_LOCAL_PART_RE.match(local):
+        return ""
+    return candidate
+
+
 def normalize_engineer_email(user: str) -> str:
     candidate = (user or "").strip().lower()
     if not candidate:
@@ -468,9 +577,7 @@ def normalize_engineer_email(user: str) -> str:
     # Require full email so we avoid silently auto-appending domains.
     if "@" not in candidate:
         return ""
-    if not candidate.endswith("@servitech.co.uk"):
-        return ""
-    return candidate
+    return _valid_servitech_email(candidate)
 
 
 def normalize_order_email(user: str) -> str:
@@ -479,10 +586,27 @@ def normalize_order_email(user: str) -> str:
     if not candidate:
         return ""
     if "@" not in candidate:
-        candidate = f"{candidate}@servitech.co.uk"
-    if not candidate.endswith("@servitech.co.uk"):
-        return ""
-    return candidate
+        candidate = f"{candidate}@{SERVITECH_DOMAIN}"
+    return _valid_servitech_email(candidate)
+
+
+def engineer_route(json_errors: bool = False):
+    """Validate the <engineer_email> part of stock take URLs.
+
+    Without this, any text in the URL (for example /stocktake/anything) created a stocktake.
+    """
+    def decorator(view):
+        @wraps(view)
+        def wrapper(engineer_email, *args, **kwargs):
+            email = normalize_engineer_email(engineer_email)
+            if not email:
+                if json_errors or request.headers.get("X-Requested-With") == "XMLHttpRequest":
+                    return jsonify({"ok": False, "error": "Invalid engineer email."}), 400
+                flash("Use your full Servitech email address (example: tom@servitech.co.uk).", "warning")
+                return redirect(url_for("stocktake_start"))
+            return view(email, *args, **kwargs)
+        return wrapper
+    return decorator
 
 
 with app.app_context():
@@ -500,7 +624,9 @@ def landing():
 # Test route to verify email configuration
 @app.route("/test-email")
 def test_email():
-    """Test route to verify email configuration is working"""
+    """Test route to verify email configuration is working (admins only: it emails Purchasing)."""
+    if not (session.get("parts_admin_authed") or session.get("stocktake_leader_authed")):
+        return ("Not found", 404)
     try:
         logger.info("Testing email configuration...")
         logger.info(f"MAIL_SERVER: {app.config.get('MAIL_SERVER')}")
@@ -560,6 +686,7 @@ def index():
 
     return render_template(
         "index.html",
+        basket_count=len(basket_for("parts")),
         parts=filtered,
         categories=get_categories(parts),  # categories built from visible items
         selected_category=category,
@@ -592,36 +719,84 @@ def reagents():
     else:
         filtered = parts
 
-    return render_template("reagents.html", parts=filtered, search=search)
+    return render_template("reagents.html", parts=filtered, search=search,
+                           basket_count=len(basket_for("reagents")))
 
 # Basket views
+MAX_ORDER_QTY = 9999
+MAX_STOCKTAKE_QTY = 99999
+
+
+def mail_configured() -> bool:
+    return bool(app.config.get("MAIL_USERNAME") and app.config.get("MAIL_PASSWORD"))
+
+
+def safe_int(value, default=None):
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return default
+
+
+def basket_kind(item) -> str:
+    """Reagents and parts share one session basket but are ordered separately."""
+    return "reagents" if is_reagent(item or {}) else "parts"
+
+
+def get_basket() -> Dict[str, dict]:
+    basket = session.get("basket")
+    return basket if isinstance(basket, dict) else {}
+
+
+def basket_for(kind: str) -> Dict[str, dict]:
+    return {pn: item for pn, item in get_basket().items() if basket_kind(item) == kind}
+
+
+def basket_page_for(item=None) -> str:
+    if item is not None:
+        kind = basket_kind(item)
+    else:
+        kind = "reagents" if "reagents_basket" in (request.referrer or "") else "parts"
+    return url_for("view_reagents_basket" if kind == "reagents" else "view_parts_basket")
+
+
 @app.route("/parts_basket")
 def view_parts_basket():
     return render_template(
         "parts_basket.html",
-        basket=session.get("basket", {}),
+        basket=basket_for("parts"),
         engineer_role=session.get("parts_portal_role", "service")
     )
 
+
 @app.route("/reagents_basket")
 def view_reagents_basket():
-    return render_template("reagents_basket.html", basket=session.get("basket", {}))
+    return render_template("reagents_basket.html", basket=basket_for("reagents"))
+
 
 # Basket actions
 @app.route("/add_to_basket/<path:part_number>")
 def add_to_basket(part_number):
+    wants_json = request.headers.get("X-Requested-With") == "XMLHttpRequest"
     part = get_part_by_number(part_number)
-    if not part:
+    if not part or norm_pn(part_number) in get_hidden_part_numbers():
+        message = "That part is no longer in the catalogue. Refresh the page and try again."
+        if wants_json:
+            return jsonify({"ok": False, "error": message}), 404
+        flash(message, "warning")
         return redirect(url_for("index"))
 
     role = session.get("parts_portal_role", "service")
     if role == "installs" and not is_reagent(part) and not is_consumable(part) and not bool(part.get("installs")):
-        flash("This part is not available in the installs parts catalogue.", "warning")
+        message = "This part is not available in the installs parts catalogue."
+        if wants_json:
+            return jsonify({"ok": False, "error": message}), 403
+        flash(message, "warning")
         return redirect(request.referrer or url_for("index", role=role))
 
-    basket = session.get("basket", {})
+    basket = get_basket()
     if part_number in basket:
-        basket[part_number]["quantity"] += 1
+        basket[part_number]["quantity"] = min(safe_int(basket[part_number].get("quantity"), 0) + 1, MAX_ORDER_QTY)
     else:
         basket[part_number] = {
             "description": part["description"],
@@ -634,42 +809,52 @@ def add_to_basket(part_number):
         }
     session["basket"] = basket
 
-    if request.headers.get("X-Requested-With") == "XMLHttpRequest":
-        return ("", 204)
+    if wants_json:
+        kind = basket_kind(part)
+        return jsonify({
+            "ok": True,
+            "quantity": basket[part_number]["quantity"],
+            "basket_count": len(basket_for(kind)),
+        })
     return redirect(request.referrer or url_for("index"))
+
 
 @app.route("/remove_from_basket/<path:part_number>")
 def remove_from_basket(part_number):
-    basket = session.get("basket", {})
-    basket.pop(part_number, None)
+    basket = get_basket()
+    item = basket.pop(part_number, None)
     session["basket"] = basket
+    return redirect(basket_page_for(item))
 
-    ref = request.referrer or ""
-    if "reagents_basket" in ref:
-        return redirect(url_for("view_reagents_basket"))
-    return redirect(url_for("view_parts_basket"))
 
 @app.route("/update_quantity/<path:part_number>", methods=["POST"])
 def update_quantity(part_number):
-    try:
-        new_qty = int(request.form.get("quantity", 0))
-    except ValueError:
-        new_qty = 0
+    basket = get_basket()
+    item = basket.get(part_number)
+    new_qty = safe_int(request.form.get("quantity"))
 
-    basket = session.get("basket", {})
-    if new_qty <= 0:
-        basket.pop(part_number, None)
-    elif part_number in basket:
-        basket[part_number]["quantity"] = new_qty
+    if item is not None:
+        if new_qty is None:
+            # A cleared or mistyped box leaves the item as it was (it used to remove it).
+            flash("Enter a number to change the quantity.", "warning")
+        elif new_qty <= 0:
+            basket.pop(part_number, None)
+        elif new_qty > MAX_ORDER_QTY:
+            flash(f"Quantities above {MAX_ORDER_QTY} cannot be ordered here. Please contact the stores team.", "warning")
+        else:
+            item["quantity"] = new_qty
+        session["basket"] = basket
 
-    session["basket"] = basket
+    return redirect(basket_page_for(item))
 
-    ref = request.referrer or ""
-    return redirect(url_for("view_reagents_basket" if "reagents_basket" in ref else "view_parts_basket"))
 
 # Submit basket (sends email + writes PartsOrder/ReagentOrder)
 @app.route("/submit_basket", methods=["POST"])
 def submit_basket():
+    source = "reagents" if request.form.get("source") == "reagents" else "catalogue"
+    kind = "reagents" if source == "reagents" else "parts"
+    back_url = url_for("view_reagents_basket" if kind == "reagents" else "view_parts_basket")
+
     engineer_name = (request.form.get("email_user") or "").strip()
     if not engineer_name:
         name_parts = [
@@ -678,25 +863,41 @@ def submit_basket():
         ]
         engineer_name = ".".join(part for part in name_parts if part)
     engineer_email = normalize_order_email(engineer_name)
-    source = request.form.get("source", "catalogue")
-    basket = session.get("basket", {})
     engineer_role = session.get("parts_portal_role", "service")
 
-    if not basket or not engineer_email:
-        flash("Your basket is empty or email missing", "warning")
-        return redirect(url_for("view_reagents_basket" if source == "reagents" else "view_parts_basket"))
+    # Only the basket that was submitted is ordered: parts and reagents go to different teams.
+    items = basket_for(kind)
+    if not items:
+        flash(f"Your basket is empty. Please add {kind} before submitting.", "warning")
+        return redirect(back_url)
+    if not engineer_email:
+        flash(
+            "We couldn't make a Servitech email address from that name. "
+            "Please check your name and try again (letters only, for example John Smith).",
+            "warning",
+        )
+        return redirect(back_url)
+
+    order_lines = []
+    for pnum, item in items.items():
+        quantity = safe_int(item.get("quantity"), 0)
+        if quantity > 0:
+            order_lines.append((pnum, (item.get("description") or "")[:256], quantity, item.get("colour") or ""))
+    if not order_lines:
+        flash(f"Your basket is empty. Please add {kind} before submitting.", "warning")
+        return redirect(back_url)
 
     # email body
     lines = [
         (
             f"• Part Number: {pnum}\n"
-            f"  Description: {item['description']}\n"
-            f"  Quantity: {item['quantity']}\n"
-            f"  Colour: {(item.get('colour') or 'Not set')}"
+            f"  Description: {description}\n"
+            f"  Quantity: {quantity}\n"
+            f"  Colour: {colour or 'Not set'}"
         )
-        for pnum, item in basket.items()
+        for pnum, description, quantity, colour in order_lines
     ]
-    comments = request.form.get("comments", "").strip()
+    comments = (request.form.get("comments") or "").strip()
     if comments:
         lines.append("\nComments:\n" + comments)
 
@@ -708,62 +909,87 @@ def submit_basket():
     )
 
     # Determine recipients and subject based on source
-    if source == "reagents":
+    if kind == "reagents":
         subject = f"REAGENTS REQUEST FROM {engineer_email}"
         recipients = ["Purchasing@servitech.co.uk"]
-        logger.info(f"Sending reagent email to Purchasing: {recipients}")
     else:
         subject = f"PARTS REQUEST FROM {engineer_email}"
         recipients = ["StockRequests@servitech.co.uk"]
-        logger.info(f"Sending parts email to: {recipients}")
 
     # Save the order first so the stock system receives it even when email is unavailable.
     try:
-        if source == "reagents":
+        if kind == "reagents":
             new_order = ReagentOrder(email=engineer_email, date=datetime.utcnow())
-            for pnum, item in basket.items():
+            for pnum, description, quantity, _colour in order_lines:
                 new_order.items.append(
-                    ReagentOrderItem(part_number=pnum, description=item["description"], quantity=item["quantity"])
+                    ReagentOrderItem(part_number=pnum, description=description, quantity=quantity)
                 )
         else:
             new_order = PartsOrder(email=engineer_email, date=datetime.utcnow())
-            for pnum, item in basket.items():
+            for pnum, description, quantity, _colour in order_lines:
                 new_order.items.append(
-                    PartsOrderItem(part_number=pnum, description=item["description"], quantity=item["quantity"])
+                    PartsOrderItem(part_number=pnum, description=description, quantity=quantity)
                 )
 
         db.session.add(new_order)
         db.session.commit()
-        session["basket"] = {}
     except Exception as e:
         db.session.rollback()
-        logger.error(f"ERROR: Failed to save {source} order - {str(e)}")
-        flash("Failed to submit order. Please contact IT support.", "danger")
-        return redirect(url_for("view_reagents_basket" if source == "reagents" else "view_parts_basket"))
+        logger.error(f"ERROR: Failed to save {kind} order - {str(e)}")
+        flash("Your order could not be saved. Please try again, or contact IT support if it keeps happening.", "danger")
+        return redirect(back_url)
+
+    basket = get_basket()
+    for pnum in items:
+        basket.pop(pnum, None)
+    session["basket"] = basket
 
     email_sent = False
-    if app.config.get("MAIL_USERNAME") and app.config.get("MAIL_PASSWORD"):
+    if mail_configured():
         try:
-            logger.info(
-                f"Sending {source} order email as {app.config.get('MAIL_DEFAULT_SENDER')} "
-                f"for engineer {engineer_email}"
-            )
             msg = Message(subject, recipients=recipients, cc=[engineer_email], body=body_text)
             mail.send(msg)
             email_sent = True
-            logger.info(f"SUCCESS: Email sent successfully to {recipients}")
+            logger.info(f"{kind.capitalize()} order {new_order.id} emailed to {recipients}")
         except Exception as e:
-            logger.error(f"ERROR: Order saved but email failed for {source} - {str(e)}")
+            logger.error(f"ERROR: Order saved but email failed for {kind} - {str(e)}")
     else:
         logger.warning("Order saved without email: SMTP credentials are not configured")
 
-    if email_sent:
-        flash("Your order has been submitted and emailed.", "success")
-    else:
-        flash("Your order has been submitted to the stock system.", "success")
-    return render_template("confirmation.html")
+    return render_template(
+        "confirmation.html",
+        email_sent=email_sent,
+        engineer_email=engineer_email,
+        kind=kind,
+        line_count=len(order_lines),
+    )
+
 
 # Reorder (reagents)
+def recent_reagent_orders(email: str, limit: int = 2):
+    return (
+        ReagentOrder.query
+        .filter(func.lower(ReagentOrder.email) == email.lower())
+        .order_by(ReagentOrder.date.desc())
+        .limit(limit)
+        .all()
+    )
+
+
+def selected_reagent_order():
+    """The order picked on the reorder page, or None (with a message) if the form is invalid."""
+    email = normalize_order_email(request.form.get("email"))
+    idx = safe_int(request.form.get("order_index"))
+    if not email or idx is None or idx < 0:
+        flash("Please look up your orders again.", "warning")
+        return None, None
+    orders = recent_reagent_orders(email)
+    if idx >= len(orders):
+        flash("That order could not be found. Please look up your orders again.", "warning")
+        return None, None
+    return email, orders[idx]
+
+
 @app.route("/reorder", methods=["GET", "POST"])
 def reorder():
     email = (request.form.get("email_user") or "").strip() if request.method == "POST" else None
@@ -774,40 +1000,25 @@ def reorder():
         flash("Use your full Servitech email address (example: tom@servitech.co.uk).", "warning")
 
     if full_email:
-        results = (
-            ReagentOrder.query
-            .filter_by(email=full_email.lower())
-            .order_by(ReagentOrder.date.desc())
-            .limit(2)
-            .all()
-        )
-        for order in results:
-            date_clean = order.date.split(".")[0] if isinstance(order.date, str) else order.date.strftime("%Y-%m-%d %H:%M:%S")
+        for order in recent_reagent_orders(full_email):
+            date_clean = order.date.strftime("%d %b %Y %H:%M") if order.date else ""
             items_list = [{"part_number": i.part_number, "description": i.description, "quantity": i.quantity} for i in order.items]
             orders.append({"date": date_clean, "items": items_list})
 
-    return render_template("reorder.html", email=full_email, orders=orders)
+    return render_template("reorder.html", email=full_email, orders=orders,
+                           basket_count=len(basket_for("reagents")))
+
 
 @app.route("/reorder_submit", methods=["POST"])
 def reorder_submit():
-    email = request.form.get("email")
-    idx = int(request.form.get("order_index", 0))
-    orders = (
-        ReagentOrder.query
-        .filter_by(email=email.lower())
-        .order_by(ReagentOrder.date.desc())
-        .limit(2)
-        .all()
-    )
-    if idx >= len(orders):
-        flash("Invalid reorder index.", "danger")
+    email, sel = selected_reagent_order()
+    if sel is None:
         return redirect(url_for("reorder"))
 
-    sel = orders[idx]
     lines = [f"{i.part_number} – {i.description} x{i.quantity}" for i in sel.items]
     timestamp = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
     body = f"Engineer {email} reorders:\n\n" + "\n".join(lines) + f"\n\n[Reordered on {timestamp}]"
-    
+
     try:
         msg = Message(
             subject=f"***REAGENTS REORDER REQUEST FROM {email}***",
@@ -817,32 +1028,38 @@ def reorder_submit():
         )
         mail.send(msg)
         logger.info(f"SUCCESS: Reorder email sent to Purchasing for {email}")
-        flash("Reorder sent!", "success")
-        return render_template("confirmation.html")
+        return render_template("confirmation.html", email_sent=True, engineer_email=email, kind="reagents",
+                               line_count=len(lines))
     except Exception as e:
         logger.error(f"ERROR: Failed to send reorder email - {str(e)}")
-        flash(f"Failed to send reorder. Error: {str(e)}", "danger")
+        flash("The reorder could not be sent. Please try again later.", "danger")
         return redirect(url_for("reorder"))
+
 
 @app.route("/reorder_to_basket", methods=["POST"])
 def reorder_to_basket():
-    email = request.form.get("email")
-    idx = int(request.form.get("order_index", 0))
-    orders = ReagentOrder.query.filter_by(email=email.lower()).order_by(ReagentOrder.date.desc()).limit(2).all()
-    if idx >= len(orders):
-        flash("Invalid reorder index.", "danger")
+    _email, sel = selected_reagent_order()
+    if sel is None:
         return redirect(url_for("reorder"))
 
-    sel = orders[idx]
-    basket = session.get("basket", {})
+    basket = get_basket()
     for item in sel.items:
         pnum = item.part_number
+        quantity = safe_int(item.quantity, 0)
+        if not pnum or quantity <= 0:
+            continue
         if pnum in basket:
-            basket[pnum]["quantity"] += item.quantity
+            basket[pnum]["quantity"] = min(safe_int(basket[pnum].get("quantity"), 0) + quantity, MAX_ORDER_QTY)
         else:
+            part = get_part_by_number(pnum) or {}
             basket[pnum] = {
-                "description": item.description, "quantity": item.quantity,
-                "category": "Reagents", "make": "", "manufacturer": "", "image": "", "colour": get_part_colour(pnum)
+                "description": item.description or part.get("description", ""),
+                "quantity": min(quantity, MAX_ORDER_QTY),
+                "category": "Reagents",
+                "make": part.get("make", ""),
+                "manufacturer": part.get("manufacturer", ""),
+                "image": part.get("image", ""),
+                "colour": get_part_colour(pnum),
             }
     session["basket"] = basket
     flash("Added past order to basket!", "success")
@@ -884,6 +1101,7 @@ def stocktake_start():
 
 
 @app.route("/stocktake/<engineer_email>", methods=["GET"])
+@engineer_route()
 def stocktake_page(engineer_email):
     run = get_or_create_active_stocktake_run()
 
@@ -959,6 +1177,7 @@ def stocktake_page(engineer_email):
 
 
 @app.route("/stocktake/<engineer_email>/add-unfound", methods=["POST"])
+@engineer_route()
 def stocktake_add_unfound(engineer_email):
     run = get_or_create_active_stocktake_run()
     st = Stocktake.query.filter_by(run_id=run.id, engineer_email=engineer_email.lower()).first()
@@ -970,16 +1189,13 @@ def stocktake_add_unfound(engineer_email):
         flash("This stocktake is already submitted and locked.", "warning")
         return redirect(url_for("stocktake_page", engineer_email=engineer_email))
 
-    part_code = (request.form.get("part_code") or "").strip()
-    description = (request.form.get("description") or "").strip()
-    try:
-        quantity = int(request.form.get("quantity", 0))
-    except ValueError:
-        quantity = 0
+    part_code = (request.form.get("part_code") or "").strip()[:64]
+    description = (request.form.get("description") or "").strip()[:256]
+    quantity = safe_int(request.form.get("quantity"), 0)
 
-    if not part_code or not description or quantity <= 0:
+    if not part_code or not description or quantity <= 0 or quantity > MAX_STOCKTAKE_QTY:
         flash("For manually added parts, enter a code, description, and a quantity above zero.", "warning")
-        return redirect(url_for("stocktake_page", engineer_email=engineer_email))
+        return redirect(url_for("stocktake_page", engineer_email=engineer_email, view="mine"))
 
     db.session.add(StocktakeUnfoundItem(
         stocktake_id=st.id,
@@ -993,6 +1209,7 @@ def stocktake_add_unfound(engineer_email):
 
 
 @app.route("/stocktake/<engineer_email>/manual/<int:unfound_id>/edit", methods=["POST"])
+@engineer_route()
 def stocktake_edit_unfound(engineer_email, unfound_id):
     run = get_or_create_active_stocktake_run()
     st = Stocktake.query.filter_by(run_id=run.id, engineer_email=engineer_email.lower()).first()
@@ -1009,16 +1226,13 @@ def stocktake_edit_unfound(engineer_email, unfound_id):
         flash("Manual entry not found.", "warning")
         return redirect(url_for("stocktake_page", engineer_email=engineer_email))
 
-    part_code = (request.form.get("part_code") or "").strip()
-    description = (request.form.get("description") or "").strip()
+    part_code = (request.form.get("part_code") or "").strip()[:64]
+    description = (request.form.get("description") or "").strip()[:256]
     replace_with = (request.form.get("replace_with_part_number") or "").strip()
 
-    try:
-        quantity = int(request.form.get("quantity", ""))
-    except ValueError:
-        quantity = -1
+    quantity = safe_int(request.form.get("quantity"), -1)
 
-    if not part_code or not description or quantity <= 0:
+    if not part_code or not description or quantity <= 0 or quantity > MAX_STOCKTAKE_QTY:
         flash("Part number, description and numeric quantity above zero are required.", "warning")
         return redirect(url_for("stocktake_page", engineer_email=engineer_email, view="mine"))
 
@@ -1069,6 +1283,7 @@ def stocktake_edit_unfound(engineer_email, unfound_id):
 
 
 @app.route("/stocktake/<engineer_email>/manual/<int:unfound_id>/delete", methods=["POST"])
+@engineer_route()
 def stocktake_delete_unfound(engineer_email, unfound_id):
     run = get_or_create_active_stocktake_run()
     st = Stocktake.query.filter_by(run_id=run.id, engineer_email=engineer_email.lower()).first()
@@ -1092,6 +1307,7 @@ def stocktake_delete_unfound(engineer_email, unfound_id):
 
 
 @app.route("/stocktake/<engineer_email>/add/<path:part_number>")
+@engineer_route()
 def stocktake_add_item(engineer_email, part_number):
     run = get_or_create_active_stocktake_run()
     st = Stocktake.query.filter_by(run_id=run.id, engineer_email=engineer_email.lower()).first()
@@ -1125,6 +1341,7 @@ def stocktake_add_item(engineer_email, part_number):
 
 
 @app.route("/stocktake/<engineer_email>/update/<path:part_number>", methods=["POST"])
+@engineer_route()
 def stocktake_update_item(engineer_email, part_number):
     run = get_or_create_active_stocktake_run()
     st = Stocktake.query.filter_by(run_id=run.id, engineer_email=engineer_email.lower()).first()
@@ -1140,10 +1357,13 @@ def stocktake_update_item(engineer_email, part_number):
         flash("This stocktake is already submitted and locked.", "warning")
         return redirect(url_for("stocktake_page", engineer_email=engineer_email))
 
-    try:
-        qty = int(request.form.get("quantity", 0))
-    except ValueError:
-        qty = 0
+    qty = safe_int(request.form.get("quantity"))
+    if qty is None or qty > MAX_STOCKTAKE_QTY:
+        message = f"Enter a whole number between 0 and {MAX_STOCKTAKE_QTY}."
+        if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+            return jsonify({"ok": False, "error": message}), 400
+        flash(message, "warning")
+        return redirect(url_for("stocktake_page", engineer_email=engineer_email, view="mine"))
 
     item = StocktakeItem.query.filter_by(stocktake_id=st.id, part_number=part_number).first()
     if not item:
@@ -1175,6 +1395,7 @@ def stocktake_update_item(engineer_email, part_number):
 
 
 @app.route("/stocktake/<engineer_email>/remove/<path:part_number>")
+@engineer_route()
 def stocktake_remove_item(engineer_email, part_number):
     run = get_or_create_active_stocktake_run()
     st = Stocktake.query.filter_by(run_id=run.id, engineer_email=engineer_email.lower()).first()
@@ -1195,6 +1416,7 @@ def stocktake_remove_item(engineer_email, part_number):
 
 
 @app.route("/stocktake/<engineer_email>/set/<path:part_number>", methods=["POST"])
+@engineer_route(json_errors=True)
 def stocktake_set_item_qty(engineer_email, part_number):
     run = get_or_create_active_stocktake_run()
     st = Stocktake.query.filter_by(run_id=run.id, engineer_email=engineer_email.lower()).first()
@@ -1205,14 +1427,16 @@ def stocktake_set_item_qty(engineer_email, part_number):
     if st.status in {"submitted", "checked"}:
         return jsonify({"ok": False, "error": "This stocktake is submitted and locked."}), 400
 
-    try:
-        qty = int(request.form.get("quantity", 0))
-    except ValueError:
-        qty = 0
+    qty = safe_int(request.form.get("quantity"))
+    if qty is None:
+        # A blank or mistyped box used to count as 0 and silently remove the line.
+        return jsonify({"ok": False, "error": "Enter a whole number."}), 400
+    if qty > MAX_STOCKTAKE_QTY:
+        return jsonify({"ok": False, "error": f"Quantity must be {MAX_STOCKTAKE_QTY} or less."}), 400
     qty = max(0, qty)
 
-    part = next((p for p in parts_db if p["part_number"] == part_number), None)
-    if not part:
+    part = get_part_by_number(part_number)
+    if not part or is_reagent(part) or is_consumable(part):
         return jsonify({"ok": False, "error": "Part not found."}), 404
 
     item = StocktakeItem.query.filter_by(stocktake_id=st.id, part_number=part_number).first()
@@ -1249,6 +1473,7 @@ def stocktake_set_item_qty(engineer_email, part_number):
 
 
 @app.route("/stocktake/<engineer_email>/counts")
+@engineer_route(json_errors=True)
 def stocktake_counts_api(engineer_email):
     """Small polling endpoint so the engineer UI can show a live 'items in box' count."""
     run = get_or_create_active_stocktake_run()
@@ -1260,6 +1485,7 @@ def stocktake_counts_api(engineer_email):
 
 
 @app.route("/stocktake/<engineer_email>/review", methods=["GET"])
+@engineer_route()
 def stocktake_review(engineer_email):
     run = get_or_create_active_stocktake_run()
     st = Stocktake.query.filter_by(run_id=run.id, engineer_email=engineer_email.lower()).first()
@@ -1285,6 +1511,7 @@ def stocktake_review(engineer_email):
 
 
 @app.route("/stocktake/<engineer_email>/submit", methods=["POST"])
+@engineer_route()
 def stocktake_submit(engineer_email):
     run = get_or_create_active_stocktake_run()
     st = Stocktake.query.filter_by(run_id=run.id, engineer_email=engineer_email.lower()).first()
@@ -1340,6 +1567,8 @@ def stocktake_submit(engineer_email):
     subject = f"STOCKTAKE SUBMITTED - {engineer_email.lower()} - {run.name}"
 
     try:
+        if not mail_configured():
+            raise RuntimeError("SMTP credentials are not configured")
         msg_engineer = Message(
             subject=f"STOCKTAKE CONFIRMATION - {run.name}",
             recipients=[engineer_email.lower()],
@@ -1428,7 +1657,7 @@ def parts_admin():
 
         if action == "login":
             password = (request.form.get("password") or "").strip()
-            if password != parts_admin_password():
+            if not passwords_match(password, parts_admin_password()):
                 flash("Incorrect parts admin password.", "warning")
                 return redirect(url_for("parts_admin"))
             session["parts_admin_authed"] = True
@@ -1542,12 +1771,14 @@ def stocktake_leader_login():
         flash("Leader password not set. Add STOCKTAKE_LEADER_PASSWORD in environment variables.", "warning")
         return redirect(url_for("stocktake_leader_login"))
 
-    if pw != stocktake_leader_password():
+    if not passwords_match(pw, stocktake_leader_password()):
         flash("Incorrect password.", "warning")
         return redirect(url_for("stocktake_leader_login"))
 
     session["stocktake_leader_authed"] = True
     return redirect(url_for("stocktake_leader_dashboard"))
+
+
 def require_stocktake_leader():
     """Guard helper used by leader routes.
 
@@ -1605,6 +1836,7 @@ def stocktake_leader_dashboard():
             "id": st.id,
             "engineer_email": st.engineer_email,
             "submitted_at": submitted_at,     # <-- template-friendly
+            "submitted_at_dt": st.submitted_at if st.status in {"submitted", "checked"} else None,
             "lines": lines,
             "total_qty": total_qty,
             "status": st.status,
@@ -1613,13 +1845,15 @@ def stocktake_leader_dashboard():
             "checked_at": st.checked_at.strftime("%Y-%m-%d %H:%M UTC") if st.checked_at else None,
         })
 
-    # Sort: submitted first, then pending, newest submitted first
+    # Submitted first (newest at the top), then everyone still in progress (A-Z).
+    # The old sort used reverse=True on (is_pending, time), which put pending engineers first.
     def sort_key(x):
-        is_pending = (x.get("submitted_at") is None)
-        # pending goes after submitted, submitted sorted by time desc (string is fine here)
-        return (is_pending, "" if x.get("submitted_at") is None else x.get("submitted_at"))
+        when = x.get("submitted_at_dt")
+        if when is None:
+            return (1, 0.0, x.get("engineer_email") or "")
+        return (0, -when.timestamp(), x.get("engineer_email") or "")
 
-    submissions.sort(key=sort_key, reverse=True)
+    submissions.sort(key=sort_key)
 
     return render_template(
         "stocktake_leader_dashboard.html",
@@ -1635,13 +1869,15 @@ def stocktake_leader_update_run_name():
         return guard
 
     run = get_or_create_active_stocktake_run()
-    new_name = (request.form.get("run_name") or "").strip()
-    
+    new_name = " ".join((request.form.get("run_name") or "").split())[:120]
+
     if not new_name:
         flash("Run name cannot be empty.", "warning")
         return redirect(url_for("stocktake_leader_dashboard"))
-    
+
     run.name = new_name
+    # Make sure start-up never "re-creates" the default run over the renamed one.
+    mark_default_stocktake_run_seeded()
     db.session.commit()
     flash(f"Stock take name updated to '{new_name}'.", "success")
     return redirect(url_for("stocktake_leader_dashboard"))
@@ -1711,9 +1947,12 @@ def stocktake_leader_edit_engineer(stocktake_id):
     stocktake_rows = get_stocktake_rows_with_unfound(st.id)
 
     item_qty_map = {it.part_number: int(it.quantity or 0) for it in items}
+    mine_lines, mine_total_qty = stocktake_counts(st.id)
 
     return render_template(
         "stocktake_leader_engineer_edit.html",
+        mine_lines=mine_lines,
+        mine_total_qty=mine_total_qty,
         stocktake_id=st.id,
         engineer_email=st.engineer_email,
         run_name=run.name,
@@ -1748,16 +1987,13 @@ def stocktake_leader_edit_unfound(stocktake_id, unfound_id):
         flash("Manual entry not found.", "warning")
         return redirect(url_for("stocktake_leader_edit_engineer", stocktake_id=stocktake_id))
 
-    part_code = (request.form.get("part_code") or "").strip()
-    description = (request.form.get("description") or "").strip()
+    part_code = (request.form.get("part_code") or "").strip()[:64]
+    description = (request.form.get("description") or "").strip()[:256]
     replace_with = (request.form.get("replace_with_part_number") or "").strip()
 
-    try:
-        quantity = int(request.form.get("quantity", ""))
-    except ValueError:
-        quantity = -1
+    quantity = safe_int(request.form.get("quantity"), -1)
 
-    if not part_code or not description or quantity <= 0:
+    if not part_code or not description or quantity <= 0 or quantity > MAX_STOCKTAKE_QTY:
         flash("Part number, description and numeric quantity above zero are required.", "warning")
         return redirect(url_for("stocktake_leader_edit_engineer", stocktake_id=stocktake_id))
 
@@ -1906,19 +2142,19 @@ def stocktake_leader_update_item(stocktake_id, part_number):
 
 @app.route("/stocktake-leader/engineer/<int:stocktake_id>/set/<path:part_number>", methods=["POST"])
 def stocktake_leader_set_item_qty(stocktake_id, part_number):
-    guard = require_stocktake_leader()
-    if guard:
-        return guard
+    if not session.get("stocktake_leader_authed"):
+        return jsonify({"ok": False, "error": "Your session has expired. Please log in again."}), 401
 
     st = Stocktake.query.get_or_404(stocktake_id)
 
-    try:
-        qty = int(request.form.get("quantity", 0))
-    except ValueError:
-        qty = 0
+    qty = safe_int(request.form.get("quantity"))
+    if qty is None:
+        return jsonify({"ok": False, "error": "Enter a whole number."}), 400
+    if qty > MAX_STOCKTAKE_QTY:
+        return jsonify({"ok": False, "error": f"Quantity must be {MAX_STOCKTAKE_QTY} or less."}), 400
     qty = max(0, qty)
 
-    part = next((p for p in parts_db if p["part_number"] == part_number), None)
+    part = get_part_by_number(part_number)
     if not part:
         return jsonify({"ok": False, "error": "Part not found."}), 404
 
@@ -1942,12 +2178,13 @@ def stocktake_leader_set_item_qty(stocktake_id, part_number):
 
     db.session.commit()
 
-    items_count = StocktakeItem.query.filter_by(stocktake_id=st.id).count()
+    items_count, total_qty = stocktake_counts(st.id)
     return jsonify({
         "ok": True,
         "removed": removed,
         "quantity": 0 if removed else qty,
-        "items_count": items_count
+        "items_count": items_count,
+        "total_qty": total_qty,
     })
 
 
@@ -2026,14 +2263,21 @@ def stocktake_leader_check(stocktake_id):
 
 
 # CSV export helper and routes for stocktake leader
+def safe_filename(name: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._@-]+", "_", name or "").strip("._")
+    return cleaned or "export.csv"
+
+
 def csv_response(filename: str, rows: list, header: list):
     sio = StringIO()
+    # The byte-order mark makes Excel open the file as UTF-8 (otherwise £, ° and µ come out garbled).
+    sio.write("\ufeff")
     writer = csv.writer(sio)
     writer.writerow(header)
     writer.writerows(rows)
     output = make_response(sio.getvalue())
-    output.headers["Content-Type"] = "text/csv"
-    output.headers["Content-Disposition"] = f'attachment; filename="{filename}"'
+    output.headers["Content-Type"] = "text/csv; charset=utf-8"
+    output.headers["Content-Disposition"] = f'attachment; filename="{safe_filename(filename)}"'
     return output
 
 
@@ -2111,19 +2355,8 @@ def stocktake_leader_export_master():
     run = get_or_create_active_stocktake_run()
     master = build_master_totals_for_run(run.id)
 
-    # Build CSV
-    buf = StringIO()
-    w = csv.writer(buf)
-    w.writerow(["Part Number", "Description", "Total Qty"])
-    for row in master:
-        w.writerow([row["part_number"], row["description"], row["total_qty"]])
-
-    filename = f"stocktake_master_run_{run.id}.csv"
-    return Response(
-        buf.getvalue(),
-        mimetype="text/csv",
-        headers={"Content-Disposition": f"attachment; filename={filename}"}
-    )
+    rows = [[row["part_number"], row["description"], row["total_qty"]] for row in master]
+    return csv_response(f"stocktake_master_run_{run.id}.csv", rows, ["Part Number", "Description", "Total Qty"])
 
 
 @app.route("/stocktake-leader/export/all.csv")
@@ -2149,12 +2382,8 @@ def stocktake_leader_export_all():
     except Exception:
         desc_map = {}
 
-    buf = StringIO()
-    w = csv.writer(buf)
-
+    rows = []
     # One file, all engineers, one row per item
-    w.writerow(["Engineer Name", "Part Number", "Description", "Quantity", "Location", "Notes"])
-
     for sub in submissions:
         engineer = getattr(sub, "engineer_email", None) or ""
 
@@ -2168,7 +2397,7 @@ def stocktake_leader_export_all():
         for it in items:
             pn = (it.part_number or "").strip()
             qty = int(it.quantity or 0)
-            w.writerow([engineer, pn, desc_map.get(pn, ""), qty, "", ""])
+            rows.append([engineer, pn, desc_map.get(pn, "") or (it.description or ""), qty, "", ""])
 
         unfound_items = (
             StocktakeUnfoundItem.query
@@ -2177,13 +2406,12 @@ def stocktake_leader_export_all():
             .all()
         )
         for uf in unfound_items:
-            w.writerow([engineer, uf.part_code, uf.description, int(uf.quantity or 0), "", "Manual entry"])
+            rows.append([engineer, uf.part_code, uf.description, int(uf.quantity or 0), "", "Manual entry"])
 
-    filename = f"stocktake_all_{run.name.replace(' ', '_')}.csv"
-    return Response(
-        buf.getvalue(),
-        mimetype="text/csv",
-        headers={"Content-Disposition": f"attachment; filename={filename}"}
+    return csv_response(
+        f"stocktake_all_{run.name}.csv",
+        rows,
+        ["Engineer Name", "Part Number", "Description", "Quantity", "Location", "Notes"],
     )
 
 
@@ -2214,6 +2442,8 @@ def stocktake_leader_export_engineer(stocktake_id):
 
 
 # ── My Orders (three-section view) ────────────────────────────────────────────
+MY_ORDERS_OLDER_LIMIT = 200
+
 @app.route("/my-orders", methods=["GET"])
 def my_orders():
     """
@@ -2223,10 +2453,15 @@ def my_orders():
     - Sent Items (Last 7 Days / Over 7 Days): from dispatch notes/items
     - last_dispatch_for_part: map for the "Last Dispatched" column
     """
-    email = (request.args.get("email") or "").strip()
-    if not email:
+    typed = (request.args.get("email") or "").strip()
+    if not typed:
         # First load or missing email: show the form only
         return render_template("my_orders.html", email=None)
+
+    email = normalize_order_email(typed)
+    if not email:
+        flash("Use your Servitech email address (example: tom@servitech.co.uk).", "warning")
+        return render_template("my_orders.html", email=None, typed=typed)
 
     # -------- outstanding items (remaining > 0) --------
     # Pull ALL outstanding lines for this engineer (regardless of back_order flag)
@@ -2234,7 +2469,7 @@ def my_orders():
         db.session.query(PartsOrderItem)
         .join(PartsOrder, PartsOrder.id == PartsOrderItem.order_id)
         .filter(
-            PartsOrder.email == email,
+            func.lower(PartsOrder.email) == email,
             (PartsOrderItem.quantity - func.coalesce(PartsOrderItem.quantity_sent, 0)) > 0
         )
         .order_by(PartsOrder.date.asc(), PartsOrderItem.id.asc())
@@ -2259,7 +2494,7 @@ def my_orders():
         )
         .join(DispatchItem, DispatchItem.dispatch_note_id == DispatchNote.id)
         .filter(
-            DispatchNote.engineer_email == email,
+            func.lower(DispatchNote.engineer_email) == email,
             DispatchNote.date >= last_7,
         )
         .order_by(DispatchNote.date.desc(), DispatchItem.part_number.asc())
@@ -2276,10 +2511,11 @@ def my_orders():
         )
         .join(DispatchItem, DispatchItem.dispatch_note_id == DispatchNote.id)
         .filter(
-            DispatchNote.engineer_email == email,
+            func.lower(DispatchNote.engineer_email) == email,
             DispatchNote.date < last_7,
         )
         .order_by(DispatchNote.date.desc(), DispatchItem.part_number.asc())
+        .limit(MY_ORDERS_OLDER_LIMIT)
         .all()
     )
 
@@ -2290,7 +2526,7 @@ def my_orders():
             func.max(DispatchNote.date).label("last_date"),
         )
         .join(DispatchNote, DispatchNote.id == DispatchItem.dispatch_note_id)
-        .filter(DispatchNote.engineer_email == email)
+        .filter(func.lower(DispatchNote.engineer_email) == email)
         .group_by(DispatchItem.part_number)
         .all()
     )
@@ -2308,6 +2544,7 @@ def my_orders():
         older_dispatches=older_dispatches,
         last_dispatch_for_part=last_dispatch_for_part,
         colour_for_part=colour_for_part,
+        older_limit=MY_ORDERS_OLDER_LIMIT,
     )
 
 # ──────────────────────────────────────────────────────────────────────────────
