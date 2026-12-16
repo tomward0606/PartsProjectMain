@@ -21,16 +21,18 @@ from sqlalchemy.exc import IntegrityError
 # ── App & Config ──────────────────────────────────────────────────────────────
 app = Flask(__name__)
 
-# Simple dev secret key
-app.secret_key = "fallback-dev-key"
+# Secrets come from Render environment variables (Dashboard > service > Environment).
+app.secret_key = os.environ.get("SECRET_KEY", "fallback-dev-key")
 
-# Database: hard-coded Render external URL (requires SSL)
-app.config["SQLALCHEMY_DATABASE_URI"] = (
-    "postgresql://servitech_db_user:"
-    "79U6KaAxlHdUfOeEt1iVDc65KXFLPie2"
-    "@dpg-d1ckf9ur433s73fti9p0-a.oregon-postgres.render.com"
-    "/servitech_db?sslmode=require"
-)
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
+if not DATABASE_URL:
+    raise RuntimeError(
+        "DATABASE_URL environment variable is not set. "
+        "Add it in Render: Dashboard > this service > Environment."
+    )
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
+app.config["SQLALCHEMY_DATABASE_URI"] = DATABASE_URL
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 
 # Outlook SMTP settings are supplied through Render environment variables.

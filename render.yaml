@@ -19,3 +19,7 @@ services:
         value: Servitech Stock
       - key: MAIL_PASSWORD
         sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: SECRET_KEY
+        sync: false
