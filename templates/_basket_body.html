@@ -1,0 +1,151 @@
+{# Shared basket contents. Expects: basket, source ('catalogue' or 'reagents'), submit_label, browse_url, browse_label. #}
+{% include "_flashes.html" %}
+
+{% if basket %}
+  <div class="basket-summary">
+    {{ basket|length }} {{ 'item' if basket|length == 1 else 'items' }} in your basket
+  </div>
+
+  {% for part_number, item in basket.items() %}
+    <div class="card mb-3 basket-item">
+      <div class="card-body">
+        <div class="d-flex justify-content-between align-items-start gap-2">
+          <h5 class="part-code mb-0">{{ part_number }}</h5>
+          {% if item.colour %}
+            <span class="colour-pill colour-{{ item.colour|lower }}">{{ item.colour }}</span>
+          {% else %}
+            <span class="colour-pill colour-none">No colour</span>
+          {% endif %}
+        </div>
+        <p class="part-desc">{{ item.description }}</p>
+        <dl class="part-meta">
+          <div><dt>Category:</dt> <dd>{{ item.category }}</dd></div>
+          {% if item.make %}<div><dt>Make:</dt> <dd>{{ item.make }}</dd></div>{% endif %}
+          {% if item.manufacturer %}<div><dt>Manufacturer:</dt> <dd>{{ item.manufacturer }}</dd></div>{% endif %}
+        </dl>
+
+        <div class="basket-actions">
+          <form method="post" action="{{ url_for('update_quantity', part_number=part_number) }}" class="d-flex align-items-center gap-2">
+            <label for="qty-{{ loop.index }}" class="form-label mb-0">Qty:</label>
+            <input type="number"
+                   id="qty-{{ loop.index }}"
+                   name="quantity"
+                   value="{{ item.quantity }}"
+                   min="1"
+                   max="9999"
+                   inputmode="numeric"
+                   class="form-control qty-box"
+                   onchange="this.form.submit()">
+          </form>
+          <a href="{{ url_for('remove_from_basket', part_number=part_number) }}" class="btn btn-outline-danger btn-sm">Remove</a>
+        </div>
+      </div>
+    </div>
+  {% endfor %}
+
+  <div class="card order-form-card mt-4">
+    <div class="card-body">
+      <h5 class="mb-3">Your details</h5>
+      <form method="post" action="{{ url_for('submit_basket') }}" id="basketForm">
+        <div class="row g-3 mb-3">
+          <div class="col-md-6">
+            <label for="first_name" class="form-label">First Name</label>
+            <input type="text" class="form-control" id="first_name" name="first_name" placeholder="e.g. John" autocomplete="given-name" required>
+          </div>
+          <div class="col-md-6">
+            <label for="last_name" class="form-label">Last Name (optional)</label>
+            <input type="text" class="form-control" id="last_name" name="last_name" placeholder="e.g. Smith" autocomplete="family-name">
+          </div>
+        </div>
+        <div class="mb-3">
+          <label class="form-label" for="email_display">Your Servitech Email</label>
+          <div class="input-group">
+            <input type="text" class="form-control" id="email_display" readonly tabindex="-1">
+            <span class="input-group-text">@servitech.co.uk</span>
+          </div>
+          <div class="form-text" id="emailHelp">Email is created from your name</div>
+        </div>
+        <div class="mb-3">
+          <label for="comments" class="form-label">Additional Comments</label>
+          <textarea class="form-control" id="comments" name="comments" rows="3" placeholder="Any special notes or comments..."></textarea>
+        </div>
+        <input type="hidden" name="email_user" id="email_user">
+        <input type="hidden" name="source" value="{{ source }}">
+        <button type="submit" class="btn btn-success btn-submit">{{ submit_label }}</button>
+      </form>
+    </div>
+  </div>
+{% else %}
+  <div class="empty-state">
+    <p class="mb-1"><strong>Your basket is empty.</strong></p>
+    <p class="text-muted mb-3">Add items from the catalogue, then come back here to submit your request.</p>
+    <a href="{{ browse_url }}" class="btn btn-primary">{{ browse_label }}</a>
+  </div>
+{% endif %}
+
+<script>
+  (function () {
+    const form = document.getElementById('basketForm');
+    if (!form) return;  // empty basket: nothing to wire up
+
+    const firstNameInput = document.getElementById('first_name');
+    const lastNameInput = document.getElementById('last_name');
+    const emailDisplay = document.getElementById('email_display');
+    const emailUserHidden = document.getElementById('email_user');
+    const help = document.getElementById('emailHelp');
+    const helpText = help.textContent;
+    const validPrefix = /^[a-z0-9](?:[a-z0-9._'-]*[a-z0-9])?$/;
+
+    function emailPrefix() {
+      const firstName = firstNameInput.value.trim().toLowerCase();
+      const lastName = lastNameInput.value.trim().toLowerCase();
+      if (!firstName) return '';
+      return lastName ? `${firstName}.${lastName}` : firstName;
+    }
+
+    function updateEmail() {
+      const prefix = emailPrefix();
+      emailDisplay.value = prefix;
+      emailUserHidden.value = prefix;
+      const bad = prefix && !validPrefix.test(prefix);
+      emailDisplay.classList.toggle('is-invalid', !!bad);
+      help.classList.toggle('text-danger', !!bad);
+      help.textContent = bad ? 'Use letters only (no spaces), as in your Servitech email address.' : helpText;
+    }
+
+    firstNameInput.addEventListener('input', updateEmail);
+    lastNameInput.addEventListener('input', updateEmail);
+    updateEmail();
+
+    // Coming back with the browser's Back button: make the button usable again.
+    window.addEventListener('pageshow', function () {
+      const button = form.querySelector('button[type="submit"]');
+      if (button && button.dataset.label) {
+        button.disabled = false;
+        button.textContent = button.dataset.label;
+      }
+    });
+
+    form.addEventListener('submit', function (e) {
+      updateEmail();
+      if (!emailUserHidden.value) {
+        e.preventDefault();
+        firstNameInput.classList.add('is-invalid');
+        firstNameInput.focus();
+        alert('Please enter at least your first name');
+        return;
+      }
+      if (!validPrefix.test(emailUserHidden.value)) {
+        e.preventDefault();
+        firstNameInput.focus();
+        return;
+      }
+      const button = form.querySelector('button[type="submit"]');
+      if (button) {
+        button.dataset.label = button.textContent;
+        button.disabled = true;
+        button.textContent = 'Submitting…';
+      }
+    });
+  })();
+</script>

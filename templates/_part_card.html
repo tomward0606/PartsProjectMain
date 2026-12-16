@@ -1,0 +1,27 @@
+{# One catalogue card (parts and reagents pages). Expects `part`. #}
+<div class="col-12 col-md-6">
+  <div class="card h-100 part-card">
+    <div class="card-body d-flex flex-column">
+      <div class="d-flex justify-content-between align-items-start gap-2">
+        <h5 class="card-title part-code mb-0">{{ part.part_number }}</h5>
+        {% if part.colour %}
+          <span class="colour-pill colour-{{ part.colour|lower }}">{{ part.colour }}</span>
+        {% else %}
+          <span class="colour-pill colour-none">No colour</span>
+        {% endif %}
+      </div>
+      <p class="part-desc">{{ part.description }}</p>
+      <dl class="part-meta">
+        <div><dt>Category:</dt> <dd>{{ part.category }}</dd></div>
+        {% if part.make %}<div><dt>Make:</dt> <dd>{{ part.make }}</dd></div>{% endif %}
+        {% if part.manufacturer %}<div><dt>Manufacturer:</dt> <dd>{{ part.manufacturer }}</dd></div>{% endif %}
+      </dl>
+      {% if part.has_image %}
+        <div class="image-square mb-3">
+          <img src="{{ url_for('static', filename='images/' + part.image) }}" alt="{{ part.description }}" loading="lazy">
+        </div>
+      {% endif %}
+      <button type="button" class="btn btn-primary mt-auto js-add-to-basket" data-part="{{ part.part_number }}">Add to Basket</button>
+    </div>
+  </div>
+</div>

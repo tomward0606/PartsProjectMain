@@ -29,6 +29,8 @@
           </a>
         </div>
 
+        <div class="mt-3">{% include "_flashes.html" %}</div>
+
         {% if submitted %}
           <div class="alert alert-success mt-3">
             Already submitted on <strong>{{ submitted_at }}</strong>. This is read-only.
@@ -85,14 +87,6 @@
 
         {% if not submitted %}
           <hr class="my-4">
-
-          {% with messages = get_flashed_messages(with_categories=true) %}
-            {% if messages %}
-              {% for category, message in messages %}
-                <div class="alert alert-{{ category }} mb-3">{{ message }}</div>
-              {% endfor %}
-            {% endif %}
-          {% endwith %}
 
           <form method="POST" action="{{ url_for('stocktake_submit', engineer_email=engineer_email) }}">
             <div class="form-check mb-3">

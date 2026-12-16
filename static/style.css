@@ -1,82 +1,129 @@
+/* =========================================================
+   Servitech parts portal
+   Same colours and layout as before, with consistent spacing,
+   button states and a header that fits on phones.
+   ========================================================= */
+
+:root {
+  --st-navy: #0e1178;
+  --st-navy-dark: #0a0c5a;
+  --st-navy-darker: #080a48;
+  --st-ink: #0d1b2a;
+  --st-ink-hover: #1b2a41;
+  --st-grey-btn: #7f7b89;
+  --st-grey-btn-hover: #66626f;
+  --st-border: #dde1e6;
+  --st-muted: #5f6b7a;
+  --st-page: #f5f6f8;
+  --st-radius: 0.5rem;
+  --st-shadow: 0 1px 2px rgba(16, 24, 40, 0.06);
+  --st-shadow-hover: 0 4px 14px rgba(16, 24, 40, 0.10);
+}
 
 body {
   margin: 0;
   padding: 0;
-  background-color: #f8f9fa;
+  background-color: var(--st-page);
   color: #212529;
-  font-family: "Segoe UI", "Helvetica Neue", sans-serif;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
 }
 
-h3, h5, h6 {
-  color: #000;
+h1, h2, h3, h4, h5, h6 {
+  color: #111827;
+  font-weight: 600;
+  letter-spacing: -0.01em;
   margin-bottom: 0.5rem;
 }
 
-/* Card layout */
+a { color: var(--st-navy); }
+a:hover { color: var(--st-navy-dark); }
+
+/* ---------- Cards ---------- */
 .card {
-  background-color: #ffffff;
-  border: 1px solid #ced4da;
-  border-radius: 0.375rem;
-  box-shadow: 0 0 6px rgba(0, 0, 0, 0.06);
-  transition: border 0.2s ease, box-shadow 0.2s ease;
+  background-color: #fff;
+  border: 1px solid var(--st-border);
+  border-radius: var(--st-radius);
+  box-shadow: var(--st-shadow);
 }
 
-.card:hover {
-  border-color: #6c757d;
-  box-shadow: 0 0 12px rgba(0, 0, 0, 0.1);
+.part-card,
+.stocktake-part-card,
+.leader-part-card {
+  transition: box-shadow 0.15s ease, border-color 0.15s ease;
+}
+
+.part-card:hover,
+.stocktake-part-card:hover,
+.leader-part-card:hover {
+  border-color: #c3c9d1;
+  box-shadow: var(--st-shadow-hover);
 }
 
 .card-title, .card-subtitle, .card-text {
   color: #212529;
 }
 
-/* Buttons */
+/* ---------- Buttons (Bootstrap 5.3 variables, so hover/active/focus all match) ---------- */
 .btn {
   border-radius: 0.375rem;
   font-weight: 500;
-  transition: all 0.2s ease;
 }
 
 .btn-primary {
-  background-color: #0e1178;
-  color: #fff;
-  border: none;
+  --bs-btn-bg: var(--st-navy);
+  --bs-btn-border-color: var(--st-navy);
+  --bs-btn-hover-bg: var(--st-navy-dark);
+  --bs-btn-hover-border-color: var(--st-navy-dark);
+  --bs-btn-active-bg: var(--st-navy-darker);
+  --bs-btn-active-border-color: var(--st-navy-darker);
+  --bs-btn-disabled-bg: var(--st-navy);
+  --bs-btn-disabled-border-color: var(--st-navy);
+  --bs-btn-focus-shadow-rgb: 14, 17, 120;
 }
 
-.btn-primary:hover {
-  background-color: #0b5ed7;
-}
-
-.btn-danger {
-  background-color: #dc3545;
-  color: #fff;
-  border: none;
-}
-
-.btn-danger:hover {
-  background-color: #bb2d3b;
+.btn-outline-primary {
+  --bs-btn-color: var(--st-navy);
+  --bs-btn-border-color: var(--st-navy);
+  --bs-btn-hover-bg: var(--st-navy);
+  --bs-btn-hover-border-color: var(--st-navy);
+  --bs-btn-hover-color: #fff;
+  --bs-btn-active-bg: var(--st-navy-dark);
+  --bs-btn-active-border-color: var(--st-navy-dark);
+  --bs-btn-active-color: #fff;
+  --bs-btn-disabled-color: var(--st-navy);
+  --bs-btn-disabled-border-color: var(--st-navy);
+  --bs-btn-focus-shadow-rgb: 14, 17, 120;
 }
 
 .btn-success {
-  background-color: #7f7b89;
-  border: none;
-}
-
-.btn-success:hover {
-  background-color: #4f4d55;
+  --bs-btn-bg: var(--st-grey-btn);
+  --bs-btn-border-color: var(--st-grey-btn);
+  --bs-btn-hover-bg: var(--st-grey-btn-hover);
+  --bs-btn-hover-border-color: var(--st-grey-btn-hover);
+  --bs-btn-active-bg: #4f4d55;
+  --bs-btn-active-border-color: #4f4d55;
+  --bs-btn-disabled-bg: var(--st-grey-btn);
+  --bs-btn-disabled-border-color: var(--st-grey-btn);
+  --bs-btn-focus-shadow-rgb: 127, 123, 137;
 }
 
 .btn-secondary {
-  background-color: #0d1b2a;
-  color: #fff;
-  border: none;
+  --bs-btn-bg: var(--st-ink);
+  --bs-btn-border-color: var(--st-ink);
+  --bs-btn-hover-bg: var(--st-ink-hover);
+  --bs-btn-hover-border-color: var(--st-ink-hover);
+  --bs-btn-active-bg: #23344f;
+  --bs-btn-active-border-color: #23344f;
+  --bs-btn-focus-shadow-rgb: 13, 27, 42;
 }
 
-.btn-secondary:hover {
-  background-color: #1b2a41;
+.btn:focus-visible {
+  outline: 2px solid var(--st-navy);
+  outline-offset: 2px;
 }
 
-/* Form inputs */
+/* ---------- Forms ---------- */
 .form-control,
 .form-select {
   background-color: #fff;
@@ -85,24 +132,29 @@ h3, h5, h6 {
   border-radius: 0.375rem;
 }
 
+.form-control:focus,
+.form-select:focus {
+  border-color: #6b6fc0;
+  box-shadow: 0 0 0 0.2rem rgba(14, 17, 120, 0.15);
+}
+
 .form-control::placeholder {
-  color: #6c757d;
+  color: #8a94a3;
 }
 
-/* Spacing tweaks */
-.mb-2, .mb-3, .mb-4 {
-  margin-bottom: 1rem !important;
+.form-control[readonly] {
+  background-color: #eef0f3;
 }
 
-.mt-2, .mt-3, .mt-4 {
-  margin-top: 1rem !important;
+.form-label {
+  font-weight: 500;
 }
 
-/* Sticky header (clean and compact) */
+/* ---------- Sticky header ---------- */
 header.sticky-top {
-  background-color: #ffffff;
-  border-bottom: 1px solid #ddd;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.05);
+  background-color: #fff;
+  border-bottom: 1px solid var(--st-border);
+  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.05);
   position: sticky;
   top: 0;
   z-index: 1030;
@@ -111,36 +163,85 @@ header.sticky-top {
 
 header .container-fluid {
   padding: 0;
+  max-width: 1320px;
 }
 
 .header-row {
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 1rem;
-  flex-wrap: wrap;
-  margin-bottom: 0.5rem;
+  gap: 0.75rem;
+}
+
+.header-row .page-title {
+  margin: 0;
+  text-align: center;
+  font-size: 1.5rem;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
 }
 
 header h3 {
-  color: #000 !important;
+  color: #111827 !important;
   margin: 0;
+}
+
+.filters-row {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0.75rem 0 0;
+}
+
+.filters-row .category-select {
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 0;
+  max-width: 40%;
 }
 
 header form {
-  display: flex;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-  align-items: center;
   margin: 0;
 }
 
-/* Page layout */
+.basket-count {
+  background: #fff;
+  color: #3f3d46;
+  margin-left: 0.25rem;
+  font-weight: 600;
+}
+
+/* ---------- Page layout ---------- */
 .container {
   padding-bottom: 2rem;
 }
 
-/* Logo styles */
+.page-body {
+  padding-top: 1.25rem;
+  padding-bottom: 3rem;
+}
+
+.results-summary,
+.basket-summary {
+  color: var(--st-muted);
+  font-size: 0.9rem;
+  margin-bottom: 0.75rem;
+}
+
+.empty-state {
+  background: #fff;
+  border: 1px dashed #c8ced6;
+  border-radius: var(--st-radius);
+  padding: 2rem 1.25rem;
+  text-align: center;
+}
+
+.flash-stack .alert {
+  margin-bottom: 0.75rem;
+}
+
+/* ---------- Logo (home button) ---------- */
 .logo-center {
   height: 40px;
   object-fit: contain;
@@ -148,23 +249,58 @@ header form {
 
 .logo-button {
   display: inline-block;
-  border: 2px solid #121071;    
-  border-radius: 4px;
-  padding: 4px;
-  transition: opacity .2s;
+  border: 1px solid #cfd4dc;
+  border-radius: 0.375rem;
+  padding: 4px 6px;
+  background: #fff;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
+
 .logo-button:hover {
-  opacity: 0.8;
+  background-color: #f2f3f7;
+  border-color: var(--st-navy);
   cursor: pointer;
 }
 
-/* Image styles */
+/* ---------- Catalogue cards ---------- */
+.part-code {
+  font-size: 1.1rem;
+  font-weight: 600;
+  color: #111827;
+  overflow-wrap: anywhere;
+}
+
+.part-desc {
+  color: var(--st-muted);
+  margin: 0.25rem 0 0.75rem;
+  line-height: 1.35;
+}
+
+.part-meta {
+  margin: 0 0 1rem;
+  font-size: 0.925rem;
+}
+
+.part-meta > div {
+  margin-bottom: 0.2rem;
+}
+
+.part-meta dt,
+.part-meta dd {
+  display: inline;
+  margin: 0;
+}
+
+.part-meta dt {
+  font-weight: 600;
+}
+
 .image-square {
   width: 100%;
-  aspect-ratio: 1 / 1;
+  aspect-ratio: 4 / 3;
   overflow: hidden;
   border-radius: 0.375rem;
-  background-color: #f0f0f0;
+  background-color: #f3f4f6;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -176,12 +312,67 @@ header form {
   object-fit: contain;
 }
 
+/* ---------- Basket ---------- */
+.basket-page {
+  max-width: 880px;
+}
+
+.basket-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding-top: 0.75rem;
+  border-top: 1px solid #eef0f3;
+}
+
+.qty-box {
+  width: 96px;
+}
+
+.order-form-card .card-body {
+  padding: 1.25rem;
+}
+
+/* ---------- Toast ---------- */
+.app-toast {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  padding: 1rem;
+  z-index: 1080;
+  max-width: 100%;
+}
+
+/* ---------- Simple panels (confirmation, My Orders) ---------- */
+.panel-card {
+  background: #fff;
+  border: 1px solid var(--st-border);
+  border-radius: 0.75rem;
+  box-shadow: 0 6px 24px rgba(16, 24, 40, 0.06);
+  padding: 2rem 1.5rem;
+}
+
+.success-mark {
+  width: 56px;
+  height: 56px;
+  margin: 0 auto 1rem;
+  border-radius: 50%;
+  background: #e6f4ea;
+  color: #18794e;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.75rem;
+  font-weight: 700;
+}
 
 /* =========================
    Stocktake UI (mobile + desktop)
    ========================= */
 
-.muted { color: rgba(0,0,0,.6); }
+.muted { color: rgba(0, 0, 0, .6); }
 
 .mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
@@ -191,86 +382,56 @@ header form {
 .qty-btn { width: 42px; }
 
 /* Header: centered title, buttons left/right */
-.topbar{
-  display:grid;
+.topbar {
+  display: grid;
   grid-template-columns: 1fr auto 1fr;
-  align-items:center;
-  gap:.75rem;
+  align-items: center;
+  gap: .75rem;
 }
-.topbar .left{ justify-self:start; display:flex; gap:.5rem; flex-wrap:wrap; }
-.topbar .center{ justify-self:center; text-align:center; }
-.topbar .right{ justify-self:end; display:flex; gap:.5rem; flex-wrap:wrap; }
-
-@media (max-width: 575.98px){
-  .topbar{ grid-template-columns: 1fr; }
-  .topbar .left, .topbar .right, .topbar .center{ justify-self:stretch; }
-  .topbar .center{ order:-1; }
-  .topbar .left, .topbar .right{ justify-content:center; }
-  .table{ font-size:.92rem; }
-}
+.topbar .left { justify-self: start; display: flex; gap: .5rem; flex-wrap: wrap; }
+.topbar .center { justify-self: center; text-align: center; }
+.topbar .right { justify-self: end; display: flex; gap: .5rem; flex-wrap: wrap; }
 
 /* Mobile sticky action bar */
-.sticky-mobile-actions{
+.sticky-mobile-actions {
   position: sticky;
   bottom: 0;
-  background: rgba(248,249,250,.95);
+  background: rgba(248, 249, 250, .95);
   backdrop-filter: blur(6px);
   padding: .75rem;
-  border-top: 1px solid rgba(0,0,0,0.08);
+  border-top: 1px solid rgba(0, 0, 0, 0.08);
   z-index: 5;
 }
 
-/* Mobile tabs (Catalogue / Basket) */
-.mobile-tabs{ display:none; }
-.mobile-pane{ display:none; }
-.mobile-pane.active{ display:block; }
-
-@media (max-width: 767.98px){
-  .mobile-tabs{ display:block; }
-  .desktop-pane{ display:none; }
-}
-@media (min-width: 768px){
-  .desktop-pane{ display:block; }
-}
-
-/* Catalogue qty control (in parts list) */
-.cat-qty{
-  width: 54px;
-  text-align: center;
-}
-
-
 /* Stocktake cards: keep mobile neat */
-.stocktake-header { background: #fff; border-bottom: 1px solid rgba(0,0,0,0.08); }
+.stocktake-header { background: #fff; border-bottom: 1px solid var(--st-border); }
 
-.st-desc{
+.st-desc {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
 
-.stocktake-part-card .btn { min-width: 44px; } /* thumb-friendly */
+.stocktake-part-card .btn,
+.leader-part-card .btn { min-width: 44px; } /* thumb-friendly */
 
-.stocktake-part-card input.st-qty{
+.stocktake-part-card input.st-qty,
+.leader-part-card input.lead-qty {
   max-width: 110px;
 }
 
-@media (max-width: 575.98px){
-  .stocktake-part-card input.st-qty{ max-width: 90px; }
-}
-
-
 /* stocktake view toggle */
-#viewAllBtn.active, #viewMineBtn.active {
+#viewAllBtn.active, #viewMineBtn.active,
+#leadViewAllBtn.active, #leadViewMineBtn.active {
   font-weight: 600;
 }
 
-
-/* Shared part colour styles */
+/* ---------- Shared part colour styles ---------- */
 .colour-pill {
   display: inline-flex;
   align-items: center;
+  white-space: nowrap;
   border-radius: 999px;
   padding: 0.12rem 0.55rem;
   font-size: 0.75rem;
@@ -278,35 +439,11 @@ header form {
   border: 1px solid transparent;
 }
 
-.colour-green {
-  background: #e8f7ee;
-  color: #0f6b34;
-  border-color: #9fdbb8;
-}
-
-.colour-yellow {
-  background: #fff7dc;
-  color: #8a6a00;
-  border-color: #f1d06f;
-}
-
-.colour-red {
-  background: #fde8e8;
-  color: #a01822;
-  border-color: #f3a6ad;
-}
-
-.colour-purple {
-  background: #f3e8ff;
-  color: #5b21b6;
-  border-color: #ccb1f8;
-}
-
-.colour-none {
-  background: #f3f4f6;
-  color: #4b5563;
-  border-color: #d1d5db;
-}
+.colour-green { background: #e8f7ee; color: #0f6b34; border-color: #9fdbb8; }
+.colour-yellow { background: #fff7dc; color: #8a6a00; border-color: #f1d06f; }
+.colour-red { background: #fde8e8; color: #a01822; border-color: #f3a6ad; }
+.colour-purple { background: #f3e8ff; color: #5b21b6; border-color: #ccb1f8; }
+.colour-none { background: #f3f4f6; color: #4b5563; border-color: #d1d5db; }
 
 .colour-dot {
   width: 10px;
@@ -327,6 +464,7 @@ header form {
   font-size: 0.75rem;
   font-weight: 700;
   line-height: 1.2;
+  white-space: nowrap;
 }
 
 .status-icon {
@@ -338,38 +476,39 @@ header form {
   font-weight: 800;
 }
 
-.status-complete {
-  color: #0a5f2a;
-  background: #dff6e5;
-  border-color: #79ce95;
-}
-
-.status-in-progress {
-  color: #7a4c00;
-  background: #ffedcc;
-  border-color: #ffc266;
-}
-
-.status-not-started {
-  color: #374151;
-  background: #eef0f3;
-  border-color: #c8ced6;
-}
-
-.status-missing {
-  color: #7f1d1d;
-  background: #fee2e2;
-  border-color: #f87171;
-}
-
-.status-manual {
-  color: #0f3d8a;
-  background: #dbeafe;
-  border-color: #60a5fa;
-}
+.status-complete { color: #0a5f2a; background: #dff6e5; border-color: #79ce95; }
+.status-in-progress { color: #7a4c00; background: #ffedcc; border-color: #ffc266; }
+.status-not-started { color: #374151; background: #eef0f3; border-color: #c8ced6; }
+.status-missing { color: #7f1d1d; background: #fee2e2; border-color: #f87171; }
+.status-manual { color: #0f3d8a; background: #dbeafe; border-color: #60a5fa; }
 
 .manual-entry-badge {
   background: #1d4ed8;
   color: #fff;
   font-weight: 700;
 }
+
+/* ---------- Phones ---------- */
+@media (max-width: 575.98px) {
+  header.sticky-top { padding: 0.6rem 0.75rem; }
+  .header-row { gap: 0.5rem; }
+  .header-row .page-title { font-size: 1.1rem; }
+  .header-row .btn { padding: 0.375rem 0.6rem; font-size: 0.9rem; }
+  .logo-center { height: 32px; }
+  .logo-button { padding: 3px 5px; }
+  .filters-row .category-select { max-width: 38%; }
+  .page-body { padding-top: 1rem; }
+  .panel-card { padding: 1.5rem 1rem; }
+
+  .topbar { grid-template-columns: 1fr; }
+  .topbar .left, .topbar .right, .topbar .center { justify-self: stretch; }
+  .topbar .center { order: -1; }
+  .topbar .left, .topbar .right { justify-content: center; }
+  .table { font-size: .92rem; }
+
+  .stocktake-part-card input.st-qty,
+  .leader-part-card input.lead-qty { max-width: 90px; }
+}
+
+/* My Orders progress bars use the brand navy rather than Bootstrap blue. */
+.progress-bar { background-color: var(--st-navy); }

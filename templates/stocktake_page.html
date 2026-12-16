@@ -91,13 +91,7 @@
 
 <div class="container mt-3 mb-5">
 
-  {% with messages = get_flashed_messages(with_categories=true) %}
-    {% if messages %}
-      {% for category, message in messages %}
-        <div class="alert alert-{{ category }} mb-3">{{ message }}</div>
-      {% endfor %}
-    {% endif %}
-  {% endwith %}
+  {% include "_flashes.html" %}
 
   <!-- Empty state for "My Stocktake" view -->
   <div id="mineEmpty" class="text-muted text-center py-4" style="display:none;">
@@ -112,7 +106,8 @@
         <div class="col-12 col-md-6">
           <div class="card h-100 stocktake-part-card"
                data-part="{{ part.part_number }}"
-               data-desc="{{ part.description|e }}">
+               data-desc="{{ part.description }}"
+               data-colour="{{ part.colour }}">
 
             <div class="card-body d-flex flex-column">
 
@@ -138,7 +133,7 @@
 
               <div class="mt-3">
                 {% if submitted %}
-                  <input class="form-control text-center" value="{{ current_qty }}" disabled>
+                  <input class="form-control text-center st-qty" value="{{ current_qty }}" disabled aria-label="Quantity">
                 {% else %}
                   <div class="d-flex justify-content-center align-items-center gap-2">
                     <button type="button" class="btn btn-outline-secondary st-minus" aria-label="Decrease">−</button>
@@ -203,8 +198,8 @@
           <div class="text-muted small">Includes parts from the list and anything added manually.</div>
         </div>
         <div class="text-muted small text-md-end">
-          <div>Lines: <strong>{{ stocktake_rows|length }}</strong></div>
-          <div>Total qty: <strong>{{ mine_total_qty }}</strong></div>
+          <div>Lines: <strong id="stLinesCount">{{ stocktake_rows|length }}</strong></div>
+          <div>Total qty: <strong id="stTotalQty">{{ mine_total_qty }}</strong></div>
         </div>
       </div>
 
@@ -219,9 +214,9 @@
               <th class="text-end">Actions</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody id="stRowsBody">
             {% for row in stocktake_rows %}
-              <tr>
+              <tr {% if not row.is_unfound %}data-row-part="{{ row.part_number }}"{% endif %}>
                 <td>
                   <strong>{{ row.part_number }}</strong>
                   {% if row.is_unfound %}<span class="badge manual-entry-badge ms-1" title="Added manually and editable until final submission">Manual Entry</span>{% endif %}
@@ -236,7 +231,7 @@
                     <span class="colour-pill colour-none">No colour</span>
                   {% endif %}
                 </td>
-                <td class="text-end"><strong>{{ row.quantity }}</strong></td>
+                <td class="text-end"><strong class="st-row-qty">{{ row.quantity }}</strong></td>
                 <td class="text-end">
                   {% if row.is_unfound and not submitted %}
                     <button type="button" class="btn btn-sm btn-outline-primary st-manual-edit-btn" data-target="st-manual-edit-{{ row.unfound_id }}">Edit</button>
@@ -286,9 +281,7 @@
                 </tr>
               {% endif %}
             {% endfor %}
-            {% if stocktake_rows|length == 0 %}
-              <tr><td colspan="5" class="text-center text-muted py-3">No stocktake lines yet.</td></tr>
-            {% endif %}
+            <tr id="stRowsEmpty" {% if stocktake_rows|length %}hidden{% endif %}><td colspan="5" class="text-center text-muted py-3">No stocktake lines yet.</td></tr>
           </tbody>
         </table>
       </div>
@@ -341,31 +334,6 @@
         hideManualRow(this.dataset.target);
       });
     });
-  })();
-
-  // Simple remote count: keeps the "My Stocktake" badge in sync with the server.
-  (function () {
-    const body = document.body;
-    const url = body.dataset.countsUrl;
-    const badge = document.getElementById('mineCountBadge');
-    if (!url || !badge) return;
-
-    async function refreshCounts() {
-      try {
-        const res = await fetch(url, { cache: 'no-store' });
-        const data = await res.json();
-        if (!data || data.ok !== true) return;
-
-        // "items in the box" = total quantity across all selected parts
-        const totalQty = (typeof data.total_qty === 'number') ? data.total_qty : 0;
-        badge.textContent = String(totalQty);
-      } catch (e) {
-        // silent
-      }
-    }
-
-    refreshCounts();
-    setInterval(refreshCounts, 2500);
   })();
 </script>
 

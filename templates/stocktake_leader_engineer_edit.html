@@ -56,7 +56,7 @@
       <div class="btn-group" role="group" aria-label="Stocktake view">
         <button type="button" class="btn btn-outline-primary active" id="leadViewAllBtn">All Parts</button>
         <button type="button" class="btn btn-outline-primary" id="leadViewMineBtn">
-          Stocktake <span class="badge text-bg-secondary ms-1" id="leadMineCountBadge">0</span>
+          Stocktake <span class="badge text-bg-secondary ms-1" id="leadMineCountBadge">{{ mine_lines }}</span>
         </button>
       </div>
     </div>
@@ -86,13 +86,7 @@
 
 <div class="container mt-3 mb-5">
 
-  {% with messages = get_flashed_messages(with_categories=true) %}
-    {% if messages %}
-      {% for category, message in messages %}
-        <div class="alert alert-{{ category }} mb-3">{{ message }}</div>
-      {% endfor %}
-    {% endif %}
-  {% endwith %}
+  {% include "_flashes.html" %}
 
   <!-- Empty state for "My Stocktake" view -->
   <div id="leadMineEmpty" class="text-muted text-center py-4" style="display:none;">
@@ -107,7 +101,8 @@
         <div class="col-12 col-md-6">
           <div class="card h-100 leader-part-card"
                data-part="{{ part.part_number }}"
-               data-desc="{{ part.description|e }}">
+               data-desc="{{ part.description }}"
+               data-colour="{{ part.colour }}">
 
             <div class="card-body d-flex flex-column">
               <div class="d-flex justify-content-between align-items-start gap-2">
@@ -167,9 +162,9 @@
               <th class="text-end">Actions</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody id="leadRowsBody">
             {% for row in stocktake_rows %}
-              <tr>
+              <tr {% if not row.is_unfound %}data-row-part="{{ row.part_number }}"{% endif %}>
                 <td>
                   {{ row.part_number }}
                   {% if row.is_unfound %}<span class="badge manual-entry-badge ms-1" title="Added manually and editable before finalisation">Manual Entry</span>{% endif %}
@@ -184,7 +179,7 @@
                     <span class="colour-pill colour-none">No colour</span>
                   {% endif %}
                 </td>
-                <td class="text-end">{{ row.quantity }}</td>
+                <td class="text-end"><span class="st-row-qty">{{ row.quantity }}</span></td>
                 <td class="text-end">
                   {% if row.is_unfound and status == 'draft' %}
                     <button type="button" class="btn btn-sm btn-outline-primary lead-manual-edit-btn" data-target="lead-manual-edit-{{ row.unfound_id }}">Edit</button>
@@ -234,9 +229,7 @@
                 </tr>
               {% endif %}
             {% endfor %}
-            {% if stocktake_rows|length == 0 %}
-              <tr><td colspan="5" class="text-center text-muted py-3">No lines yet.</td></tr>
-            {% endif %}
+            <tr id="leadRowsEmpty" {% if stocktake_rows|length %}hidden{% endif %}><td colspan="5" class="text-center text-muted py-3">No lines yet.</td></tr>
           </tbody>
         </table>
       </div>
