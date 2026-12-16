@@ -267,6 +267,17 @@ def refresh_parts_catalogue():
     parts_db = load_parts_catalogue()
 
 
+def is_reagent(part) -> bool:
+    return "reagent" in (part.get("category", "") or "").lower()
+
+
+def is_consumable(part) -> bool:
+    # Consumables are set by giving a part the category "Consumables" in the Stock System.
+    # They sit in the normal parts catalogue, can be ordered by service AND installs
+    # engineers, go through the normal parts order route, and are excluded from stock take.
+    return "consumable" in (part.get("category", "") or "").lower()
+
+
 def get_categories(parts):
     return sorted({p["category"] for p in parts if p.get("category")})
 
@@ -522,7 +533,7 @@ def index():
     base = [p for p in parts_db if "reagent" not in (p.get("category", "").lower())]
 
     if engineer_role == "installs":
-        base = [p for p in base if bool(p.get("installs"))]
+        base = [p for p in base if bool(p.get("installs")) or is_consumable(p)]
 
     # 2) Exclude hidden product codes
     hidden = get_hidden_part_numbers()  # set[str], uppercased
@@ -602,8 +613,7 @@ def add_to_basket(part_number):
         return redirect(url_for("index"))
 
     role = session.get("parts_portal_role", "service")
-    is_reagent = "reagent" in (part.get("category", "").lower())
-    if role == "installs" and not is_reagent and not bool(part.get("installs")):
+    if role == "installs" and not is_reagent(part) and not is_consumable(part) and not bool(part.get("installs")):
         flash("This part is not available in the installs parts catalogue.", "warning")
         return redirect(request.referrer or url_for("index", role=role))
 
@@ -890,7 +900,7 @@ def stocktake_page(engineer_email):
     submitted_at = st.submitted_at.strftime("%Y-%m-%d %H:%M UTC") if st.submitted_at else None
 
     # Catalogue filtering mirrors /catalogue but excludes reagents (same as your parts catalogue base) :contentReference[oaicite:5]{index=5}
-    base = [p for p in parts_db if "reagent" not in (p.get("category", "").lower())]
+    base = [p for p in parts_db if not is_reagent(p) and not is_consumable(p)]
     hidden = get_hidden_part_numbers()
     parts = [p for p in base if norm_pn(p.get("part_number", "")) not in hidden]
 
@@ -1368,7 +1378,7 @@ def stocktake_parts_search():
     category = (request.args.get("category") or "").strip()
 
     # Match your existing logic (exclude reagents, remove hidden parts)
-    base = [p for p in parts_db if "reagent" not in (p.get("category", "").lower())]
+    base = [p for p in parts_db if not is_reagent(p) and not is_consumable(p)]
     hidden = get_hidden_part_numbers()
 
     results = []
@@ -1675,7 +1685,7 @@ def stocktake_leader_edit_engineer(stocktake_id):
         return redirect(url_for("stocktake_leader_dashboard"))
 
     # Catalogue filtering (same logic as stocktake_page)
-    base = [p for p in parts_db if "reagent" not in (p.get("category", "").lower())]
+    base = [p for p in parts_db if not is_reagent(p) and not is_consumable(p)]
     hidden = get_hidden_part_numbers()
     parts = [p for p in base if norm_pn(p.get("part_number", "")) not in hidden]
 
